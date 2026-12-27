@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Neon Rush — Гонки для Яндекс Игр</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{background:#050014;overflow:hidden;font-family:Arial,sans-serif;color:#fff;user-select:none}
+  #game{display:block;margin:0 auto;background:#0a0a2e}
+  .hud{position:fixed;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;pointer-events:none;z-index:10}
+  .box{background:rgba(0,0,0,.55);border:2px solid #00f0ff;border-radius:12px;padding:8px 14px;font-weight:bold;text-shadow:0 0 8px #00f0ff}
+  .speed{position:fixed;bottom:20px;right:20px;font-size:32px;font-weight:900;color:#ff2a6d;text-shadow:0 0 15px #ff2a6d;z-index:10;pointer-events:none}
+  #menu{position:fixed;inset:0;background:radial-gradient(circle at 50% 30%,#1a0533,#050014 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:20;text-align:center;padding:20px}
+  #menu h1{font-size:52px;color:#00f0ff;text-shadow:0 0 25px #00f0ff,0 0 60px #ff2a6d;letter-spacing:3px}
+  #menu h2{color:#ff2a6d;text-shadow:0 0 20px #ff2a6d;margin:5px 0 20px}
+  #menu p{max-width:520px;line-height:1.5;color:#ddd;margin-bottom:20px}
+  button{background:linear-gradient(90deg,#00f0ff,#ff2a6d);border:none;padding:15px 45px;font-size:22px;font-weight:900;color:#fff;border-radius:30px;cursor:pointer;box-shadow:0 0 25px #ff2a6d}
+  button:active{transform:scale(.95)}
+  .ctrl{position:fixed;bottom:15px;left:15px;display:none;gap:10px;z-index:15}
+  .ctrl button{width:70px;height:70px;border-radius:50%;font-size:28px;padding:0;box-shadow:0 0 15px #00f0ff}
+  .ctrl2{position:fixed;bottom:15px;right:15px;display:none;gap:10px;z-index:15}
+  .ctrl2 button{width:70px;height:70px;border-radius:50%;font-size:22px;padding:0;box-shadow:0 0 15px #ff2a6d}
+  @media (pointer:coarse){.ctrl,.ctrl2{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud" id="hud" style="display:none">
+  <div class="box">🏁 <span id="score">0</span> м</div>
+  <div class="box">🪙 <span id="coins">0</span> &nbsp;|&nbsp; 🏆 Рекорд: <span id="best">0</span> м</div>
+</div>
+<div class="speed" id="speedBox" style="display:none">0 км/ч</div>
+
+<div id="menu">
+  <h1>NEON RUSH</h1>
+  <h2>ГОНКИ</h2>
+  <p>Уклоняйся от трафика, собирай монеты, жми нитро и ставь рекорды!<br>
+  <b>ПК:</b> W ↑ — газ, S ↓ — тормоз, A D / Ф В или ← → — руль, Shift — нитро<br>
+  <b>Телефон:</b> кнопки на экране</p>
+  <button id="startBtn">▶ СТАРТ</button>
+  <p style="margin-top:15px;font-size:14px;color:#888">Рекорд: <span id="bestMenu">0</span> м</p>
+</div>
+
+<div class="ctrl">
+  <button id="btnL">◀</button>
+  <button id="btnR">▶</button>
+</div>
+<div class="ctrl2">
+  <button id="btnB">▼</button>
+  <button id="btnN">🔥</button>
+  <button id="btnF">▲</button>
+</div>
+
+<script>
+const cvs = document.getElementById('game');
+const ctx = cvs.getContext('2d');
+let W, H;
+function resize(){ W = cvs.width = Math.min(innerWidth, 600); H = cvs.height = innerHeight; }
+resize(); addEventListener('resize', resize);
+
+let state = 'menu'; // menu | ready | play | dead
+let score = 0, coins = 0, speed = 0, roadY = 0, angle = 0, shake = 0;
+let best = +localStorage.getItem('neonRushBest') || 0;
+let startDelay = 0, spawnTimer = 0, coinTimer = 0, particleTimer = 0;
+let enemies = [], coinArr = [], parts = [];
+let keys = { left:false, right:false, up:false, down:false, nitro:false };
+let audioCtx = null;
+
+const player = { x: 0, y: 0, w: 46, h: 76, vx: 0 };
+player.x = W/2 - 23; player.y = H - 140;
+
+function initAudio(){
+  if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+}
+function beep(freq, dur, type='square', vol=0.05){
+  if(!audioCtx) return;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.value = vol; o.connect(g); g.connect(audioCtx.destination);
+  o.start(); g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime+dur); o.stop(audioCtx.currentTime+dur);
+}
+
+function startGame(){
+  initAudio();
+  score = 0; coins = 0; speed = 0; angle = 0; shake = 0;
+  enemies = []; coinArr = []; parts = [];
+  player.x = W/2 - 23; player.y = H - 140; player.vx = 0;
+  state = 'ready'; startDelay = 4; spawnTimer = 2.5; coinTimer = 1.5;
+  document.getElementById('menu').style.display = 'none';
+  document.getElementById('hud').style.display = 'flex';
+  document.getElementById('speedBox').style.display = 'block';
+  document.getElementById('best').textContent = best;
+  document.getElementById('bestMenu').textContent = best;
+}
+document.getElementById('startBtn').onclick = startGame;
+
+// Клавиатура: английские и русские раскладки
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if(['arrowleft','a','ф'].includes(k)) keys.left = true;
+  if(['arrowright','d','в'].includes(k)) keys.right = true;
+  if(['arrowup','w','ц'].includes(k)) keys.up = true;
+  if(['arrowdown','s','ы'].includes(k)) keys.down = true;
+  if(e.key === 'Shift') keys.nitro = true;
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k)) e.preventDefault();
+});
+addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if(['arrowleft','a','ф'].includes(k)) keys.left = false;
+  if(['arrowright','d','в'].includes(k)) keys.right = false;
+  if(['arrowup','w','ц'].includes(k)) keys.up = false;
+  if(['arrowdown','s','ы'].includes(k)) keys.down = false;
+  if(e.key === 'Shift') keys.nitro = false;
+});
+
+// Кнопки на телефоне
+function bindBtn(id, key){
+  const el = document.getElementById(id);
+  const on = e => { e.preventDefault(); keys[key] = true; };
+  const off = e => { e.preventDefault(); keys[key] = false; };
+  el.addEventListener('touchstart', on, {passive:false});
+  el.addEventListener('touchend', off);
+  el.addEventListener('mousedown', on);
+  el.addEventListener('mouseup', off);
+  el.addEventListener('mouseleave', off);
+}
+bindBtn('btnL','left'); bindBtn('btnR','right');
+bindBtn('btnF','up'); bindBtn('btnB','down'); bindBtn('btnN','nitro');
+
+// Свайп по экрану (альтернатива кнопкам)
+let touchX = null;
+cvs.addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, {passive:true});
+cvs.addEventListener('touchmove', e => {
+  if(touchX === null) return;
+  const dx = e.touches[0].clientX - touchX;
+  player.x += dx * 0.8;
+  touchX = e.touches[0].clientX;
+}, {passive:true});
+cvs.addEventListener('touchend', () => touchX = null);
+
+function spawnEnemy(){
+  const roadX = W/2 - 160, roadW = 320;
+  const lane = Math.floor(Math.random()*4);
+  const x = roadX + 20 + lane*(roadW/4) + Math.random()*15;
+  enemies.push({x, y:-100, w:46, h:76, speed: 1.2 + Math.random()*1.5, color:['#ffea00','#00ff88','#ff6b00','#c86bff'][Math.floor(Math.random()*4)]});
+}
+function spawnCoin(){
+  const roadX = W/2 - 160, roadW = 320;
+  coinArr.push({x: roadX + 30 + Math.random()*(roadW-60), y:-40, r:14, rot:0});
+}
+function burst(x, y, color, n=12){
+  for(let i=0;i<n;i++) parts.push({x,y,vx:(Math.random()-.5)*8,vy:(Math.random()-.5)*8,life:1,c:color});
+}
+
+function drawCar(x, y, w, h, color, ang=0){
+  ctx.save(); ctx.translate(x+w/2, y+h/2); ctx.rotate(ang);
+  ctx.shadowColor = color; ctx.shadowBlur = 20;
+  ctx.fillStyle = color; ctx.fillRect(-w/2, -h/2, w, h);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(-w/2+5, -h/4, w-10, h/2);
+  ctx.fillStyle = '#111'; ctx.fillRect(-w/2-4, -h/3, 6, 14); ctx.fillRect(w/2-2, -h/3, 6, 14);
+  ctx.fillRect(-w/2-4, h/3-14, 6, 14); ctx.fillRect(w/2-2, h/3-14, 6, 14);
+  ctx.fillStyle = '#fffbe6';
+  ctx.beginPath(); ctx.arc(-w/4, -h/2, 5, 0, 7); ctx.arc(w/4, -h/2, 5, 0, 7); ctx.fill();
+  ctx.fillStyle = '#ff0044';
+  ctx.fillRect(-w/2+3, h/2-5, 8, 4); ctx.fillRect(w/2-11, h/2-5, 8, 4);
+  ctx.restore();
+}
+
+function draw(){
+  // Небо и город
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#050014'); g.addColorStop(.5,'#0a0a2e'); g.addColorStop(1,'#1a0533');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+  const roadX = W/2 - 160, roadW = 320;
+  // обочина
+  ctx.fillStyle = '#0d0d3d'; ctx.fillRect(roadX-35,0,roadW+70,H);
+  // дорога
+  ctx.fillStyle = '#141432'; ctx.fillRect(roadX,0,roadW,H);
+  // неоновые края
+  ctx.fillStyle = '#00f0ff'; ctx.shadowColor='#00f0ff'; ctx.shadowBlur=15;
+  ctx.fillRect(roadX-3,0,4,H);
+  ctx.fillStyle = '#ff2a6d'; ctx.shadowColor='#ff2a6d';
+  ctx.fillRect(roadX+roadW-1,0,4,H);
+  ctx.shadowBlur = 0;
+  // разметка
+  ctx.fillStyle = 'rgba(255,255,255,.75)';
+  for(let y = -60 + (roadY % 60); y < H; y += 60){
+    for(let i=1;i<4;i++) ctx.fillRect(roadX + i*(roadW/4) - 3, y, 6, 34);
+  }
+  // огни города по бокам
+  for(let y = -40 + (roadY % 90); y < H; y += 90){
+    ctx.fillStyle = '#ff2a6d'; ctx.shadowColor='#ff2a6d'; ctx.shadowBlur=12;
+    ctx.fillRect(roadX-28, y, 8, 8);
+    ctx.fillStyle = '#00f0ff'; ctx.shadowColor='#00f0ff';
+    ctx.fillRect(roadX+roadW+20, y+40, 8, 8);
+  }
+  ctx.shadowBlur = 0;
+
+  ctx.save();
+  if(shake > 0){ ctx.translate((Math.random()-.5)*shake, (Math.random()-.5)*shake); shake *= .9; if(shake<.5) shake=0; }
+
+  // монеты
+  for(const cn of coinArr){
+    ctx.save(); ctx.translate(cn.x, cn.y); ctx.rotate(cn.rot);
+    ctx.fillStyle = '#ffd700'; ctx.shadowColor='#ffd700'; ctx.shadowBlur=15;
+    ctx.beginPath(); ctx.arc(0,0,cn.r,0,7); ctx.fill();
+    ctx.fillStyle = '#ffaa00'; ctx.beginPath(); ctx.arc(0,0,cn.r*.6,0,7); ctx.fill();
+    ctx.restore();
+  }
+  // трафик
+  for(const e of enemies) drawCar(e.x, e.y, e.w, e.h, e.color);
+  // игрок
+  drawCar(player.x, player.y, player.w, player.h, '#00cfff', angle);
+  // частицы
+  for(const p of parts){
+    ctx.globalAlpha = p.life; ctx.fillStyle = p.c;
+    ctx.fillRect(p.x-3, p.y-3, 6, 6);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  // отсчёт старта
+  if(state === 'ready'){
+    ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#00f0ff'; ctx.font = '900 60px Arial'; ctx.textAlign='center';
+    ctx.shadowColor='#00f0ff'; ctx.shadowBlur=25;
+    const n = Math.ceil(startDelay);
+    ctx.fillText(n > 0 ? n : 'ВПЕРЁД!', W/2, H/2);
+    ctx.font = 'bold 20px Arial'; ctx.fillStyle='#fff'; ctx.shadowBlur=0;
+    ctx.fillText('Приготовься… первые машины через 4 секунды', W/2, H/2 + 45);
+  }
+  if(state === 'dead'){
+    ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#ff2a6d'; ctx.font='900 44px Arial'; ctx.textAlign='center';
+    ctx.shadowColor='#ff2a6d'; ctx.shadowBlur=20;
+    ctx.fillText('💥 АВАРИЯ!', W/2, H/2 - 30);
+    ctx.fillStyle='#fff'; ctx.shadowBlur=0; ctx.font='bold 22px Arial';
+    ctx.fillText(`Дистанция: ${Math.floor(score)} м   Монеты: ${coins}`, W/2, H/2 + 15);
+    ctx.fillText('Нажми СТАРТ, чтобы ещё раз', W/2, H/2 + 50);
+  }
+}
+
+function update(dt){
+  if(state === 'ready'){
+    startDelay -= dt;
+    roadY += 60*dt;
+    if(startDelay <= 0) state = 'play';
+    return;
+  }
+  if(state !== 'play') return;
+
+  // --- Скорость ---
+  const maxSpeed = keys.nitro ? 900 : 520;
+  if(keys.up) speed += 350*dt;
+  if(keys.down) speed -= 500*dt;
+  if(!keys.up && !keys.down) speed -= 120*dt;
+  speed = Math.max(0, Math.min(maxSpeed, speed));
+
+  score += speed * dt * 0.12;
+  roadY += speed * dt;
+
+  // --- Плавный руль (без рывков) ---
+  const steer = 300; // px/сек — нормальная скорость поворота
+  if(keys.left)  player.vx -= steer * dt * 3;
+  if(keys.right) player.vx += steer * dt * 3;
+  player.vx *= Math.pow(0.0015, dt); // плавное затухание
+  player.x += player.vx * dt;
+
+  // наклон кузова из стороны в сторону
+  const targetAngle = Math.max(-0.22, Math.min(0.22, player.vx * 0.0006));
+  angle += (targetAngle - angle) * Math.min(1, dt * 10);
+
+  const roadX = W/2 - 160, roadW = 320;
+  player.x = Math.max(roadX + 5, Math.min(roadX + roadW - player.w - 5, player.x));
+
+  // --- Спавн трафика (первая машина — только через 4 сек от старта) ---
+  spawnTimer -= dt;
+  if(spawnTimer <= 0){ spawnEnemy(); spawnTimer = Math.max(0.55, 1.4 - score/3000) + Math.random()*0.5; }
+  coinTimer -= dt;
+  if(coinTimer <= 0){ spawnCoin(); coinTimer = 1.2 + Math.random() * 1.8; }
+
+  for(const e of enemies) e.y += (speed - e.speed*120) * dt + 40*dt;
+  enemies = enemies.filter(e => e.y < H + 120);
+  for(const cn of coinArr){ cn.y += speed * dt * 0.9; cn.rot += dt * 4; }
+  coinArr = coinArr.filter(cn => cn.y < H + 50);
+
+  // --- Столкновения ---
+  for(const e of enemies){
+    if(player.x < e.x+e.w-6 && player.x+player.w > e.x+6 && player.y < e.y+e.h-6 && player.y+player.h > e.y+6){
+      burst(player.x+player.w/2, player.y, '#ff2a6d', 25);
+      shake = 15; beep(80, .4, 'sawtooth', .08);
+      state = 'dead';
+      if(score > best){ best = Math.floor(score); localStorage.setItem('neonRushBest', best); }
+      document.getElementById('menu').style.display = 'flex';
+      document.getElementById('bestMenu').textContent = best;
+      return;
+    }
+  }
+  for(let i = coinArr.length-1; i >= 0; i--){
+    const cn = coinArr[i];
+    const dx = (player.x+player.w/2) - cn.x, dy = (player.y+player.h/2) - cn.y;
+    if(Math.hypot(dx,dy) < 42){
+      coins++; coinArr.splice(i,1);
+      burst(cn.x, cn.y, '#ffd700', 8); beep(880, .12, 'sine', .06);
+    }
+  }
+  // частицы от шин при нитро
+  particleTimer -= dt;
+  if(keys.nitro && speed > 200 && particleTimer <= 0){
+    parts.push({x: player.x+player.w/2 + (Math.random()-.5)*30, y: player.y+player.h, vx:0, vy: 200, life:.5, c:'#00f0ff'});
+    particleTimer = .03;
+  }
+  for(const p of parts){ p.x += p.vx*dt; p.y += p.vy*dt; p.life -= dt*1.5; }
+  parts = parts.filter(p => p.life > 0);
+
+  // HUD
+  document.getElementById('score').textContent = Math.floor(score);
+  document.getElementById('coins').textContent = coins;
+  document.getElementById('best').textContent = best;
+  document.getElementById('speedBox').textContent = Math.floor(speed * 0.28) + ' км/ч';
+}
+
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
